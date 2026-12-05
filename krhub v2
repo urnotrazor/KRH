@@ -7,18 +7,12 @@
 	  Friends  - friends in your server (optional avatar circles above their heads: click
 	             one to teleport), in other servers of this game, and in other
 	             games (JOIN follows them, retrying while the server is full).
-	             Every friend row also has a FOLLOW button.
 	  Player   - fly, noclip, invisible, freecam, click teleport, speeds, fullbright, Anti-AFK,
-	             the REJOIN / UGC EMOTE / HELLO / FOLLOW buttons, and the Voice chat card.
+	             the REJOIN / UGC EMOTE / HELLO buttons, and the Voice chat card.
 	  ESP      - every ESP option: box, name, distance, health, line, colors.
-	  Finder   - search the map by name / class, tracer, route, sit on tools.
 	  Settings - command bar key, per-feature keybinds, saving, command list.
 
-	Follow: FOLLOW in Actions opens the Follow window (username box, player list,
-	distance, what to copy). Your avatar walks to the target and copies their jumps,
-	emotes, sitting and speed. It shares its state with the FOLLOW buttons on the friend rows.
-
-	Command bar: press ; (rebindable) and type goto <name>, esp on, fly, follow <name> ...
+	Command bar: press ; (rebindable) and type goto <name>, esp on, fly, ...
 	Drag the title bar or the bar under the panel to move; the corner grip resizes.
 ]]
 
@@ -2321,7 +2315,7 @@ local espPage      = newPage(false)
 end)()
 
 -- Page: Friends --------------------------------------------------------
--- Left : friends in this server (TP / SPECTATE / FOLLOW / ESP)
+-- Left : friends in this server (TP / SPECTATE / ESP)
 -- Right: friends in the same game (other servers) + friends in other games
 local friendsHeader, friendList, emptyLabel
 local makeFriendRow
@@ -2331,8 +2325,15 @@ local sameRefreshBtn, updatedLabel
 local rebuildOnlineLists          -- defined after the GUI (needs join logic)
 local bubblesOn, setBubbles       -- friend avatars above their heads (Friends tab switch)
 local dexOn, setDex               -- mini Dex (part picker)
--- Finder tab state, plus the Follow feature state (FND.follow: shared by the Follow window and the friend rows)
-local FND = {on = false, path = false, walk = false, query = "", mode = "name", follow = {rows = {}}}
+local FND = {on = false, path = false, walk = false, query = "", mode = "name",
+	fol = {   -- Follow feature (module lives in the Follow section further down)
+		target = nil, rowButtons = {}, listButtons = {},
+		cfg = {
+			distance = 5, behind = false, extrapolate = true, lead = 0.12, stopRadius = 1.5,
+			jump = true, anim = true, speed = false, face = true, away = true,
+			facingThreshold = 0.5, turnSpeed = 12, stopOnMove = true,
+		},
+	}}   -- Finder tab
 local fetchOnlineFriends          -- same
 local ready = false   -- becomes true when the loading bar is done
 local doRejoin, doEmote                 -- filled in by the Player tab
@@ -2361,7 +2362,6 @@ local KB = {
 		{id = "invisible",  name = "Invisible",          default = false},
 		{id = "airwalk",    name = "Airwalk",            default = false},
 		{id = "dex",        name = "Mini Dex",           default = false},
-		{id = "follow",     name = "Follow window",      default = false},
 	},
 }
 for _, def in ipairs(KB.defs) do KB.binds[def.id] = def.default end
@@ -2671,7 +2671,7 @@ do
 	makeFriendRow = function(p, order)
 		local row = Instance.new("Frame")
 		row.Name = "Friend_" .. p.UserId
-		row.Size = UDim2.new(1, -8, 0, 46)
+		row.Size = UDim2.new(1, -8, 0, 74)
 		row.BackgroundColor3 = C.field
 		row.BackgroundTransparency = 1
 		row.BorderSizePixel = 0
@@ -2686,8 +2686,8 @@ do
 			TextSize = 13,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			Position = UDim2.fromOffset(48, 5),
-			Size = UDim2.new(1, -208, 0, 20),
+			Position = UDim2.fromOffset(48, 6),
+			Size = UDim2.new(1, -60, 0, 18),
 		})
 		label(row, {
 			Text = "@" .. p.Name,
@@ -2696,38 +2696,44 @@ do
 			TextColor3 = C.muted,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			Position = UDim2.fromOffset(48, 24),
-			Size = UDim2.new(1, -208, 0, 16),
+			Position = UDim2.fromOffset(48, 25),
+			Size = UDim2.new(1, -60, 0, 14),
 		})
 
-		-- right to left: ESP | FOLLOW | SPECTATE | TP
-		local espBtn = makeButton(row, "ESP", "ghost", 10)
-		espBtn.Size = UDim2.fromOffset(36, 28)
-		espBtn.Position = UDim2.new(1, -40, 0.5, -14)
-
-		local followBtn = makeButton(row, "FOLLOW", "ghost", 9)
-		followBtn.Size = UDim2.fromOffset(50, 28)
-		followBtn.Position = UDim2.new(1, -94, 0.5, -14)
-
-		local specBtn = makeButton(row, "SPECTATE", "ghost", 9)
-		specBtn.Size = UDim2.fromOffset(66, 28)
-		specBtn.Position = UDim2.new(1, -164, 0.5, -14)
-
-		local tp = makeButton(row, "TP", "primary", 11)
-		tp.Size = UDim2.fromOffset(30, 28)
-		tp.Position = UDim2.new(1, -198, 0.5, -14)
+		-- bottom line: TP | SPECTATE | ESP | FOLLOW
+		local strip = Instance.new("Frame")
+		strip.BackgroundTransparency = 1
+		strip.Position = UDim2.fromOffset(8, 44)
+		strip.Size = UDim2.new(1, -16, 0, 24)
+		strip.Parent = row
+		local stripLayout = Instance.new("UIGridLayout")
+		stripLayout.CellSize = UDim2.new(0.25, -5, 1, 0)   -- 4 cells, 3 gaps of 6px
+		stripLayout.CellPadding = UDim2.fromOffset(6, 0)
+		stripLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		stripLayout.Parent = strip
+		local function rowBtn(text, style, size, i)
+			local b = makeButton(strip, text, style, size)
+			b.LayoutOrder = i
+			return b
+		end
+		local tp      = rowBtn("TP", "primary", 11, 1)
+		local specBtn = rowBtn("SPECTATE", "ghost", 9, 2)
+		local espBtn  = rowBtn("ESP", "ghost", 10, 3)
+		local folBtn  = rowBtn("FOLLOW", "ghost", 9, 4)
+		setToggleStyle(folBtn, FND.fol.target == p, "UNFOLLOW", "FOLLOW")
+		folBtn.MouseButton1Click:Connect(function()
+			if FND.fol.toggle then FND.fol.toggle(p) end
+		end)
+		FND.fol.rowButtons[p.UserId] = folBtn
 
 		tp.MouseButton1Click:Connect(function() teleportTo(p) end)
 		specBtn.MouseButton1Click:Connect(function()
 			if spectating == p then stopSpectating() else startSpectating(p) end
 		end)
 		espBtn.MouseButton1Click:Connect(function() toggleEsp(p) end)
-		followBtn.MouseButton1Click:Connect(function() FND.follow.toggle(p) end)
 
 		rowSpecButtons[p.UserId] = specBtn
 		rowEspButtons[p.UserId]  = espBtn
-		FND.follow.rows[p.UserId] = followBtn
-		setToggleStyle(followBtn, FND.follow.target == p, "STOP", "FOLLOW")
 		tween(row, 0.3, {BackgroundTransparency = 0})
 		tween(rowStroke, 0.3, {Transparency = 0})
 	end
@@ -3205,6 +3211,566 @@ do
 	end
 end
 
+--------------------------------------------------------------------
+-- Follow: your character walks to a player and keeps a set distance, and it
+-- copies what they do: jumps, walk speed, facing, emotes. Opened with the
+-- FOLLOW button under Actions (Player tab); the FOLLOW buttons on the
+-- "Friends in this server" rows use the same state, so both stay in sync.
+--------------------------------------------------------------------
+;(function()
+	local FOL = FND.fol
+	local cfg = FOL.cfg
+	local RENDER_KEY = "KRHUBFollow"
+
+	local stateConn, hookedHum
+	local savedSpeed
+	local copies = {}        -- [target's track] = my copy of it
+	local lastAnimSync = 0
+
+	local function parts(p)
+		local char = p and p.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if hum and root and hum.Health > 0 then return hum, root end
+		return nil, nil
+	end
+
+	local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+
+	local function clearCopies()
+		for _, tr in pairs(copies) do pcall(function() tr:Stop(0.1) end) end
+		copies = {}
+	end
+
+	local function restoreSpeed()
+		if savedSpeed then
+			local hum = parts(player)
+			if hum then hum.WalkSpeed = savedSpeed end
+			savedSpeed = nil
+		end
+	end
+
+	local function unhook()
+		if stateConn then stateConn:Disconnect() stateConn = nil end
+		hookedHum = nil
+	end
+
+	-- the moment the target jumps, you jump
+	local function hook(tHum)
+		if hookedHum == tHum then return end
+		unhook()
+		hookedHum = tHum
+		stateConn = tHum.StateChanged:Connect(function(_, new)
+			if new == Enum.HumanoidStateType.Jumping and cfg.jump and FOL.target then
+				local myHum = parts(player)
+				if myHum then
+					myHum.Jump = true
+					pcall(function() myHum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+				end
+			end
+		end)
+	end
+
+	-- emotes / action animations the target is playing (walk, idle and jump are
+	-- already handled by your own character)
+	local function syncAnims(tHum, myHum)
+		local tAnimator = tHum:FindFirstChildOfClass("Animator")
+		local myAnimator = myHum:FindFirstChildOfClass("Animator")
+		if not tAnimator or not myAnimator then return end
+		local active = {}
+		for _, tr in ipairs(tAnimator:GetPlayingAnimationTracks()) do
+			local id = tr.Animation and tr.Animation.AnimationId or ""
+			local pr = tr.Priority
+			if id ~= "" and pr ~= Enum.AnimationPriority.Core
+				and pr ~= Enum.AnimationPriority.Idle and pr ~= Enum.AnimationPriority.Movement then
+				active[tr] = true
+				local mine = copies[tr]
+				if not mine then
+					pcall(function()
+						local a = Instance.new("Animation")
+						a.AnimationId = id
+						local m = myAnimator:LoadAnimation(a)
+						m.Priority = pr
+						m.Looped = tr.Looped
+						m:Play(0.1, tr.WeightTarget, tr.Speed)
+						copies[tr] = m
+					end)
+				else
+					pcall(function() mine:AdjustSpeed(tr.Speed) end)
+				end
+			end
+		end
+		for tr, m in pairs(copies) do
+			if not active[tr] then
+				pcall(function() m:Stop(0.1) end)
+				copies[tr] = nil
+			end
+		end
+	end
+
+	function FOL.stop(silent, why)
+		local was = FOL.target
+		FOL.target = nil
+		pcall(function() RunService:UnbindFromRenderStep(RENDER_KEY) end)
+		unhook()
+		clearCopies()
+		restoreSpeed()
+		local hum = parts(player)
+		if hum then hum:Move(Vector3.zero, false) end
+		if updateUI then updateUI() end
+		if was and not silent then setStatus(why or "Stopped following", C.muted) end
+	end
+
+	local function step(dt)
+		if not gui.Parent then FOL.stop(true) return end
+		local t = FOL.target
+		if not t or not t.Parent then FOL.stop(true) return end
+
+		local myHum, myRoot = parts(player)
+		if not myHum or not myRoot then return end
+		local tHum, tRoot = parts(t)
+		if not tHum then
+			myHum:Move(Vector3.zero, false)   -- target is dead / respawning: wait for them
+			return
+		end
+		hook(tHum)
+
+		-- pressing a movement key yourself cancels it
+		if cfg.stopOnMove and UserInputService:GetFocusedTextBox() == nil
+			and (UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.A)
+				or UserInputService:IsKeyDown(Enum.KeyCode.S) or UserInputService:IsKeyDown(Enum.KeyCode.D)) then
+			FOL.stop(false, "Follow stopped (you moved)")
+			return
+		end
+
+		-- walk speed
+		if cfg.speed and not customSpeed then
+			savedSpeed = savedSpeed or myHum.WalkSpeed
+			if myHum.WalkSpeed ~= tHum.WalkSpeed then myHum.WalkSpeed = tHum.WalkSpeed end
+		elseif savedSpeed then
+			restoreSpeed()
+		end
+
+		local myPos, tPos = myRoot.Position, tRoot.Position
+		local tLook = flat(tRoot.CFrame.LookVector)
+		tLook = tLook.Magnitude > 0.01 and tLook.Unit or Vector3.new(0, 0, -1)
+		local awayVec = flat(myPos - tPos)
+		local flatDist = awayVec.Magnitude
+		local toMe = flatDist > 0.01 and awayVec.Unit or -tLook      -- target -> me
+		local alpha = math.clamp(dt * cfg.turnSpeed, 0, 1)
+
+		-- target looks at you: stop and look the other way (resumes when they look away)
+		if cfg.away and tLook:Dot(toMe) > cfg.facingThreshold then
+			myHum:Move(Vector3.zero, false)
+			myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos + toMe), alpha)
+			return
+		end
+
+		-- where to stand
+		local dir = cfg.behind and -tLook or toMe
+		local lead = tPos
+		if cfg.extrapolate then lead += tRoot.AssemblyLinearVelocity * cfg.lead end
+		local goal = lead + dir * cfg.distance
+		local toGoal = flat(goal - myPos)
+
+		local walking = false
+		if toGoal.Magnitude > cfg.stopRadius and (cfg.behind or flatDist > cfg.distance) then
+			myHum:Move(toGoal.Unit, false)                  -- too far: catch up
+			walking = true
+		else
+			local td = tHum.MoveDirection                   -- in place: copy their steps
+			if td.Magnitude > 0.1 then
+				myHum:Move(td, false)
+				walking = true
+			else
+				myHum:Move(Vector3.zero, false)
+			end
+		end
+
+		-- they're on higher ground: hop up
+		if cfg.jump and tPos.Y - myPos.Y > 2.5 and flatDist < cfg.distance + 8 then
+			myHum.Jump = true
+		end
+
+		-- facing
+		if not walking then
+			if cfg.face then
+				myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos + tLook), alpha)
+			elseif flatDist <= cfg.distance + 6 then
+				myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos - toMe), alpha)
+			end
+		end
+
+		-- emotes
+		if cfg.anim then
+			local now = os.clock()
+			if now - lastAnimSync > 0.1 then
+				lastAnimSync = now
+				syncAnims(tHum, myHum)
+			end
+		elseif next(copies) then
+			clearCopies()
+		end
+	end
+
+	function FOL.set(value)
+		local p = value
+		if type(value) == "string" then p = findPlayer(value) end
+		if typeof(p) ~= "Instance" or not p:IsA("Player") or p == player or not p.Parent then
+			setStatus("Player not found", C.err)
+			return false
+		end
+		FOL.stop(true)
+		FOL.target = p
+		pcall(function() RunService:UnbindFromRenderStep(RENDER_KEY) end)
+		RunService:BindToRenderStep(RENDER_KEY, Enum.RenderPriority.Last.Value, step)
+		if updateUI then updateUI() end
+		setStatus("Following " .. p.DisplayName, C.ok)
+		return true
+	end
+
+	function FOL.toggle(p)
+		if FOL.target == p then FOL.stop() else FOL.set(p) end
+	end
+
+	player.CharacterAdded:Connect(function() copies = {} end)
+	Players.PlayerRemoving:Connect(function(p)
+		if p == FOL.target then FOL.stop(false, p.DisplayName .. " left the server") end
+	end)
+	task.spawn(function()
+		while gui.Parent do task.wait(1) end
+		FOL.stop(true)
+	end)
+
+	----------------------------------------------------------------
+	-- Follow window (KRHUB style)
+	----------------------------------------------------------------
+	local win = Instance.new("Frame")
+	win.Name = "FollowWindow"
+	win.AnchorPoint = Vector2.new(0.5, 0.5)
+	win.Position = UDim2.new(1, -200, 0.5, 0)
+	win.Size = UDim2.fromOffset(340, 500)
+	win.BackgroundColor3 = C.bg
+	win.BorderSizePixel = 0
+	win.ClipsDescendants = true
+	win.Visible = false
+	win.ZIndex = 2
+	win.Parent = gui
+	corner(win, 10)
+	stroke(win, C.cardStroke, 1, 0)
+
+	local winScale = Instance.new("UIScale")
+	winScale.Scale = 0
+	winScale.Parent = win
+
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.new(1, 0, 0, 40)
+	bar.BackgroundColor3 = C.bar
+	bar.BorderSizePixel = 0
+	bar.Parent = win
+	corner(bar, 10)
+	local barPatch = Instance.new("Frame")
+	barPatch.Size = UDim2.new(1, 0, 0, 12)
+	barPatch.Position = UDim2.new(0, 0, 1, -12)
+	barPatch.BackgroundColor3 = C.bar
+	barPatch.BorderSizePixel = 0
+	barPatch.Parent = bar
+
+	label(bar, {
+		Text = "FOLLOW",
+		Font = Enum.Font.GothamBold,
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Position = UDim2.fromOffset(14, 0),
+		Size = UDim2.new(1, -90, 1, 0),
+	})
+
+	local function barButton(text, xOffset)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.fromOffset(28, 26)
+		b.Position = UDim2.new(1, xOffset, 0.5, -13)
+		b.BackgroundColor3 = C.segSel
+		b.BackgroundTransparency = 1
+		b.Text = text
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 16
+		b.TextColor3 = C.muted
+		b.AutoButtonColor = false
+		b.BorderSizePixel = 0
+		b.ZIndex = 2
+		b.Parent = bar
+		corner(b, 7)
+		b.MouseEnter:Connect(function() tween(b, 0.12, {BackgroundTransparency = 0, TextColor3 = C.text}) end)
+		b.MouseLeave:Connect(function() tween(b, 0.12, {BackgroundTransparency = 1, TextColor3 = C.muted}) end)
+		return b
+	end
+	local minB = barButton("–", -70)
+	local closeB = barButton("×", -38)
+
+	local fbanner = Instance.new("Frame")
+	fbanner.Position = UDim2.fromOffset(0, 40)
+	fbanner.Size = UDim2.new(1, 0, 0, 28)
+	fbanner.BackgroundColor3 = C.goldBg
+	fbanner.BorderSizePixel = 0
+	fbanner.Parent = win
+	local fline = Instance.new("Frame")
+	fline.Position = UDim2.new(0, 0, 1, -1)
+	fline.Size = UDim2.new(1, 0, 0, 1)
+	fline.BackgroundColor3 = C.goldLine
+	fline.BorderSizePixel = 0
+	fline.Parent = fbanner
+	local fstatus = label(fbanner, {
+		Text = "Not following anyone",
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
+		TextColor3 = C.goldText,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Position = UDim2.fromOffset(14, 0),
+		Size = UDim2.new(1, -28, 1, 0),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+
+	local body = Instance.new("Frame")
+	body.BackgroundTransparency = 1
+	body.Position = UDim2.fromOffset(12, 76)
+	body.Size = UDim2.new(1, -24, 1, -88)
+	body.Parent = win
+
+	local col = makeColumn(body, "left")
+	col.Size = UDim2.new(1, 0, 1, 0)
+	col.Position = UDim2.new()
+
+	-- Target card: username input + FOLLOW / STOP ----------------------------
+	local box, matchL, goBtn, stopBtn
+	do
+		local card = makeCard(col, "Target")
+		label(card, {
+			Text = "Username or display name",
+			Font = Enum.Font.Gotham,
+			TextSize = 12,
+			TextColor3 = C.muted,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, 0, 0, 16),
+			LayoutOrder = nextOrder(card),
+		})
+
+		box = Instance.new("TextBox")
+		box.Name = "FollowUsernameInput"
+		box.Size = UDim2.new(1, 0, 0, 36)
+		box.BackgroundColor3 = C.field
+		box.BorderSizePixel = 0
+		box.PlaceholderText = "e.g. Roblox"
+		box.PlaceholderColor3 = C.faint
+		box.Text = ""
+		box.ClearTextOnFocus = false
+		box.Font = Enum.Font.GothamMedium
+		box.TextSize = 14
+		box.TextColor3 = C.text
+		box.TextXAlignment = Enum.TextXAlignment.Left
+		box.LayoutOrder = nextOrder(card)
+		box.Parent = card
+		corner(box, 8)
+		local bpad = Instance.new("UIPadding")
+		bpad.PaddingLeft = UDim.new(0, 12)
+		bpad.Parent = box
+		local bstroke = stroke(box, C.cardStroke, 1, 0)
+		box.Focused:Connect(function() tween(bstroke, 0.2, {Color = C.mint}) end)
+		box.FocusLost:Connect(function() tween(bstroke, 0.2, {Color = C.cardStroke}) end)
+
+		matchL = addHint(card, "Type a name, then press FOLLOW (or Enter).")
+
+		local grid = UI.grid(card, 30, 2)
+		goBtn = makeButton(grid, "FOLLOW", "primary", 11)
+		goBtn.LayoutOrder = 1
+		stopBtn = makeButton(grid, "STOP", "ghost", 11)
+		stopBtn.LayoutOrder = 2
+
+		local function doFollow()
+			local m = findPlayer(box.Text)
+			if not m then setStatus("No matching player", C.err) return end
+			FOL.set(m)
+		end
+		goBtn.MouseButton1Click:Connect(doFollow)
+		box.FocusLost:Connect(function(enter) if enter then doFollow() end end)
+		stopBtn.MouseButton1Click:Connect(function()
+			if FOL.target then FOL.stop() else setStatus("You aren't following anyone", C.muted) end
+		end)
+
+		box:GetPropertyChangedSignal("Text"):Connect(function()
+			if box.Text == "" then
+				matchL.Text = "Type a name, then press FOLLOW (or Enter)."
+				return
+			end
+			local m = findPlayer(box.Text)
+			matchL.Text = m and ("Match: %s (@%s)"):format(m.DisplayName, m.Name) or "No matching player"
+		end)
+	end
+
+	-- Players card: click a name to follow, click again to stop --------------
+	local listF
+	local function refreshList()
+		for _, c in ipairs(listF:GetChildren()) do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+		table.clear(FOL.listButtons)
+		local plist = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= player then plist[#plist + 1] = p end
+		end
+		table.sort(plist, function(a, b) return a.DisplayName:lower() < b.DisplayName:lower() end)
+		if #plist == 0 then
+			label(listF, {Text = "Nobody else here", TextSize = 12, TextColor3 = C.faint,
+				TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 22)})
+			return
+		end
+		for i, p in ipairs(plist) do
+			local txt = ("%s  @%s"):format(p.DisplayName, p.Name)
+			local b = makeButton(listF, txt, "ghost", 11)
+			b.Size = UDim2.new(1, -6, 0, 26)
+			b.LayoutOrder = i
+			b:SetAttribute("txt", txt)
+			setToggleStyle(b, p == FOL.target, txt, txt)
+			b.MouseButton1Click:Connect(function()
+				box.Text = p.Name
+				FOL.toggle(p)
+			end)
+			FOL.listButtons[p] = b
+		end
+	end
+
+	do
+		local card = makeCard(col, "Players")
+		listF = Instance.new("ScrollingFrame")
+		listF.BackgroundTransparency = 1
+		listF.BorderSizePixel = 0
+		listF.Size = UDim2.new(1, 0, 0, 128)
+		listF.LayoutOrder = nextOrder(card)
+		listF.CanvasSize = UDim2.new()
+		listF.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		listF.ScrollBarThickness = 3
+		listF.ScrollBarImageColor3 = C.faint
+		listF.Parent = card
+		local ll = Instance.new("UIListLayout")
+		ll.Padding = UDim.new(0, 4)
+		ll.SortOrder = Enum.SortOrder.LayoutOrder
+		ll.Parent = listF
+		refreshList()
+		Players.PlayerAdded:Connect(function() task.defer(refreshList) end)
+		Players.PlayerRemoving:Connect(function() task.defer(refreshList) end)
+	end
+
+	-- Options card ---------------------------------------------------------------
+	do
+		local card = makeCard(col, "Copy & behaviour")
+		UI.switchRow(card, "Copy jumps", "fol_jump", function(on) cfg.jump = on end)
+		UI.switchRow(card, "Copy emotes", "fol_anim", function(on)
+			cfg.anim = on
+			if not on then clearCopies() end
+		end)
+		UI.switchRow(card, "Copy walk speed", "fol_speed", function(on) cfg.speed = on end)
+		UI.switchRow(card, "Face the way they face", "fol_face", function(on) cfg.face = on end)
+		UI.switchRow(card, "Look away when faced", "fol_away", function(on) cfg.away = on end)
+		UI.switchRow(card, "Stand behind target", "fol_behind", function(on) cfg.behind = on end)
+		UI.switchRow(card, "Stop when I move", "fol_stop", function(on) cfg.stopOnMove = on end)
+		UI.sliderRow(card, col, "Distance", 1, 30, cfg.distance, "st", function(v) cfg.distance = v end)
+	end
+
+	-- keeps every follow button (window, Actions, friend rows) in step ---------
+	function FOL.sync()
+		local function sw(k, v)
+			local s = switches[k]
+			if s then s.set(v and 2 or 1) end
+		end
+		sw("fol_jump", cfg.jump)
+		sw("fol_anim", cfg.anim)
+		sw("fol_speed", cfg.speed)
+		sw("fol_face", cfg.face)
+		sw("fol_away", cfg.away)
+		sw("fol_behind", cfg.behind)
+		sw("fol_stop", cfg.stopOnMove)
+
+		local t = FOL.target
+		fstatus.Text = t and ("Following: " .. t.DisplayName) or "Not following anyone"
+		fstatus.TextColor3 = t and C.mint or C.goldText
+		if t and not box:IsFocused() and box.Text:lower() ~= t.Name:lower() then box.Text = t.Name end
+
+		local ab = FOL.actionBtn
+		if ab then
+			if t then
+				setToggleStyle(ab, true, "FOLLOWING", "FOLLOW")
+			else
+				ab.Text = "FOLLOW"
+				ab:SetAttribute("base", C.gold)
+				tween(ab, 0.2, {TextColor3 = C.text})
+				local st = ab:FindFirstChild("Stroke")
+				if st then tween(st, 0.2, {Color = C.goldLine}) end
+			end
+		end
+		for userId, btn in pairs(FOL.rowButtons) do
+			if btn.Parent then
+				local p = Players:GetPlayerByUserId(userId)
+				setToggleStyle(btn, p ~= nil and p == t, "UNFOLLOW", "FOLLOW")
+			end
+		end
+		for p, btn in pairs(FOL.listButtons) do
+			if btn.Parent then
+				local txt = btn:GetAttribute("txt") or btn.Text
+				setToggleStyle(btn, p == t, txt, txt)
+			end
+		end
+	end
+
+	-- open / close / minimize / drag ------------------------------------------------
+	local open, minimized = false, false
+	function FOL.setWindow(state)
+		state = state and true or false
+		if state == open then return end
+		open = state
+		if state then
+			win.Visible = true
+			tween(winScale, 0.4, {Scale = 1}, Enum.EasingStyle.Back)
+		else
+			local tw = tween(winScale, 0.22, {Scale = 0}, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+			tw.Completed:Connect(function()
+				if not open then win.Visible = false end
+			end)
+		end
+	end
+	function FOL.toggleWindow() FOL.setWindow(not open) end
+
+	closeB.MouseButton1Click:Connect(function() FOL.setWindow(false) end)   -- following keeps going
+	minB.MouseButton1Click:Connect(function()
+		minimized = not minimized
+		minB.Text = minimized and "+" or "–"
+		body.Visible = not minimized
+		fbanner.Visible = not minimized
+		tween(win, 0.3, {Size = UDim2.fromOffset(340, minimized and 40 or 500)}, Enum.EasingStyle.Quint)
+	end)
+
+	do
+		local dragging, dragStart, startPos
+		bar.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1
+				or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = win.Position
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then dragging = false end
+				end)
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(input)
+			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+				or input.UserInputType == Enum.UserInputType.Touch) then
+				local d = input.Position - dragStart
+				win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+					startPos.Y.Scale, startPos.Y.Offset + d.Y)
+			end
+		end)
+	end
+end)()
+
 -- Page: Player (movement, world, actions) -----------------------------------
 ;(function()
 	local left  = makeColumn(allPage, "left")
@@ -3252,7 +3818,11 @@ end
 	local helloBtn  = action("HELLO", "primary", 3)
 	local wheelBtn  = action("WHEEL", "primary", 4)
 	local followBtn = action("FOLLOW", "primary", 5)
-	followBtn.MouseButton1Click:Connect(function() FND.follow.toggleWindow() end)
+	FND.fol.actionBtn = followBtn
+	followBtn.MouseButton1Click:Connect(function()
+		if FND.fol.toggleWindow then FND.fol.toggleWindow() end
+		if updateUI then updateUI() end
+	end)
 
 	-- rejoin: new server if you're alone, same server otherwise (retries 3x)
 	do
@@ -3576,6 +4146,7 @@ updateUI = function()
 	sw("fnd_path", FND.path)
 	sw("fnd_walk", FND.walk)
 	if FND.sync then FND.sync() end
+	if FND.fol.sync then FND.fol.sync() end
 	sw("light_fb", fullbrightOn)
 	sw("keybinds", KB.on)
 	sw("boxEsp", boxCfg.enabled)
@@ -3599,13 +4170,6 @@ updateUI = function()
 		setToggleStyle(btn, p ~= nil and wantsEsp(p), "ESP", "ESP")
 	end
 
-	-- Follow: friend-row buttons and the Follow window always show the same target
-	for userId, btn in pairs(FND.follow.rows) do
-		local t = FND.follow.target
-		setToggleStyle(btn, t ~= nil and t.UserId == userId, "STOP", "FOLLOW")
-	end
-	if FND.follow.sync then FND.follow.sync() end
-
 	-- ESP tab
 	if allInfo then
 		local n = countEsp()
@@ -3615,8 +4179,8 @@ updateUI = function()
 	-- banner summary pill (hidden when nothing is active)
 	local parts = {}
 	if spectating then table.insert(parts, "watching " .. spectating.DisplayName) end
-	if FND.follow.target then table.insert(parts, "following " .. FND.follow.target.DisplayName) end
 	if freecamOn then table.insert(parts, "freecam") end
+	if FND.fol.target then table.insert(parts, "following " .. FND.fol.target.DisplayName) end
 	if espAll then
 		table.insert(parts, "ESP: all")
 	else
@@ -4289,7 +4853,6 @@ refreshFriends = function()
 	end
 	table.clear(rowSpecButtons)
 	table.clear(rowEspButtons)
-	table.clear(FND.follow.rows)
 
 	local count = 0
 	for _, p in ipairs(Players:GetPlayers()) do
@@ -5043,518 +5606,6 @@ end)()
 end)()
 
 --------------------------------------------------------------------
--- Follow: your character walks to a player and copies what they do:
--- jumps, emotes / action animations, sitting, walk speed and turning.
--- Opened with the FOLLOW button in Actions (Player tab). The FOLLOW buttons on
--- the "Friends in this server" rows use the SAME target, so the window and
--- the rows always show the same thing.
--- (This block replaces the whole old Troll / Mimic block.)
---------------------------------------------------------------------
-;(function()
-	local FOL = FND.follow
-	local FC = {
-		distance     = 5,      -- studs to keep from the target
-		copyJump     = true,
-		copyAnims    = true,   -- emotes / dances / tool actions
-		copySit      = true,
-		copySpeed    = true,
-		copyFacing   = true,   -- turn the same way they turn (off = face them)
-		lookAway     = false,  -- if they look at you: stop and look the other way
-		cancelOnMove = true,   -- pressing W/A/S/D yourself cancels following
-	}
-	FOL.cfg = FC
-
-	local SWITCHES = {
-		{"Copy jumps",              "fol_jump",   "copyJump"},
-		{"Copy emotes / actions",   "fol_anims",  "copyAnims"},
-		{"Copy sitting",            "fol_sit",    "copySit"},
-		{"Match walk speed",        "fol_speed",  "copySpeed"},
-		{"Copy their turning",      "fol_face",   "copyFacing"},
-		{"Look away when faced",    "fol_away",   "lookAway"},
-		{"Stop when I press WASD",  "fol_cancel", "cancelOnMove"},
-	}
-
-	-- animation priorities that emotes / dances / tool actions use
-	-- (walk, idle and jump animations come from your own Animate script)
-	local ACTION = {
-		[Enum.AnimationPriority.Action]  = true,
-		[Enum.AnimationPriority.Action2] = true,
-		[Enum.AnimationPriority.Action3] = true,
-		[Enum.AnimationPriority.Action4] = true,
-	}
-
-	local loopConn
-	local live = {}            -- [their track] = my copy of it
-	local savedSpeed
-	local lastState, lastVy, lastSit, lastJump = nil, 0, false, 0
-	local win                  -- the window (built the first time it opens)
-
-	local function parts(p)
-		local char = p and p.Character
-		local hum  = char and char:FindFirstChildOfClass("Humanoid")
-		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if hum and root and hum.Health > 0 then return hum, root end
-	end
-
-	local function flat(v) return Vector3.new(v.X, 0, v.Z) end
-
-	-- emotes / actions ---------------------------------------------------
-	local function stopAnims()
-		for _, tr in pairs(live) do pcall(function() tr:Stop(0.1) end) end
-		live = {}
-	end
-
-	local function syncAnims(tHum, myHum)
-		local tAn = tHum:FindFirstChildOfClass("Animator")
-		local mAn = myHum:FindFirstChildOfClass("Animator")
-		if not tAn or not mAn then return end
-		local cur = {}
-		for _, tr in ipairs(tAn:GetPlayingAnimationTracks()) do
-			local id = tr.Animation and tr.Animation.AnimationId or ""
-			if ACTION[tr.Priority] and id ~= "" then
-				cur[tr] = true
-				local mine = live[tr]
-				if not mine then
-					pcall(function()
-						local a = Instance.new("Animation")
-						a.AnimationId = id
-						local t = mAn:LoadAnimation(a)
-						t.Priority = tr.Priority
-						t.Looped = tr.Looped
-						t:Play(0.1, tr.WeightTarget, tr.Speed)
-						live[tr] = t
-					end)
-				else
-					pcall(function()
-						if math.abs(mine.Speed - tr.Speed) > 0.05 then mine:AdjustSpeed(tr.Speed) end
-						if math.abs(mine.TimePosition - tr.TimePosition) > 0.4 then
-							mine.TimePosition = tr.TimePosition
-						end
-					end)
-				end
-			end
-		end
-		for tr, mine in pairs(live) do
-			if not cur[tr] then
-				pcall(function() mine:Stop(0.1) end)
-				live[tr] = nil
-			end
-		end
-	end
-
-	-- one frame of following ---------------------------------------------
-	local function step(dt)
-		local p = FOL.target
-		if not p then return end
-		if not p.Parent then FOL.stop() return end
-
-		local tHum, tRoot = parts(p)
-		local myHum, myRoot = parts(player)
-		if not tHum or not myHum or not myRoot then return end
-
-		if FC.cancelOnMove and not UserInputService:GetFocusedTextBox()
-			and (UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.A)
-				or UserInputService:IsKeyDown(Enum.KeyCode.S) or UserInputService:IsKeyDown(Enum.KeyCode.D)) then
-			FOL.stop(true)
-			setStatus("Follow stopped (you moved)", C.muted)
-			return
-		end
-
-		-- walk speed (never fights the Walk speed slider)
-		if FC.copySpeed and not customSpeed then
-			if not savedSpeed then savedSpeed = myHum.WalkSpeed end
-			local want = math.max(16, tHum.WalkSpeed)
-			if myHum.WalkSpeed ~= want then myHum.WalkSpeed = want end
-		end
-
-		local myPos, tPos = myRoot.Position, tRoot.Position
-		local tLook = flat(tRoot.CFrame.LookVector)
-		tLook = tLook.Magnitude > 0.01 and tLook.Unit or Vector3.new(0, 0, -1)
-		local away = flat(myPos - tPos)
-		local dist = away.Magnitude
-		local awayDir = dist > 0.01 and away.Unit or -tLook      -- target -> me
-		local alpha = math.clamp(dt * 12, 0, 1)
-
-		if FC.lookAway and tLook:Dot(awayDir) > 0.5 then
-			-- they are looking at me: stand still and look the other way
-			myHum:Move(Vector3.zero)
-			myHum:MoveTo(myPos)
-			myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos + awayDir), alpha)
-		else
-			local lead = tPos + tRoot.AssemblyLinearVelocity * 0.12
-			local goal = lead + awayDir * FC.distance
-			local shouldMove = flat(goal - myPos).Magnitude > 1.5 and dist > FC.distance
-
-			if shouldMove then
-				myHum:MoveTo(Vector3.new(goal.X, myPos.Y, goal.Z))
-			else
-				myHum:Move(Vector3.zero)
-			end
-
-			-- they are standing higher than me: hop up
-			if tPos.Y - myPos.Y > 2.5 and dist < FC.distance + 8 then myHum.Jump = true end
-
-			-- arrived: turn the same way they turn (or face them)
-			if dist <= FC.distance + 6 and not shouldMove then
-				local look = FC.copyFacing and tLook or -awayDir
-				myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos + look), alpha)
-			end
-		end
-
-		-- jump
-		if FC.copyJump then
-			local vy = tRoot.AssemblyLinearVelocity.Y
-			local st = tHum:GetState()
-			local jumped = (st == Enum.HumanoidStateType.Jumping and lastState ~= Enum.HumanoidStateType.Jumping)
-				or (vy > 14 and lastVy <= 6)
-			lastState, lastVy = st, vy
-			if jumped and os.clock() - lastJump > 0.25 then
-				lastJump = os.clock()
-				myHum.Jump = true
-			end
-		end
-
-		-- sit / stand
-		if FC.copySit and tHum.Sit ~= lastSit then
-			lastSit = tHum.Sit
-			myHum.Sit = tHum.Sit
-		end
-
-		-- emotes / dances / tool actions
-		if FC.copyAnims then
-			syncAnims(tHum, myHum)
-		elseif next(live) then
-			stopAnims()
-		end
-	end
-
-	-- start / stop (the window, the friend rows and the command all call these) --
-	function FOL.stop(silent)
-		local had = FOL.target ~= nil
-		FOL.target = nil
-		if loopConn then loopConn:Disconnect() loopConn = nil end
-		stopAnims()
-		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if hum then
-			if hum.RootPart then hum:MoveTo(hum.RootPart.Position) end
-			hum:Move(Vector3.zero)
-			if savedSpeed and not customSpeed then hum.WalkSpeed = savedSpeed end
-		end
-		savedSpeed = nil
-		if had and not silent then setStatus("Stopped following", C.muted) end
-		if updateUI then updateUI() end
-	end
-
-	function FOL.set(p)
-		if type(p) == "string" then p = findPlayer(p) end
-		if not p or not p.Parent then setStatus("Player not found", C.err) return false end
-		if p == player then setStatus("You can't follow yourself", C.err) return false end
-		if FOL.target then FOL.stop(true) end
-
-		FOL.target = p
-		local tHum = parts(p)
-		lastState, lastVy, lastSit, lastJump = nil, 0, tHum and tHum.Sit or false, 0
-		loopConn = RunService.Heartbeat:Connect(function(dt)
-			if not gui.Parent then FOL.stop(true) return end
-			local ok, err = pcall(step, dt)
-			if not ok then warn("[KRHUB Follow] " .. tostring(err)) end
-		end)
-		setStatus("Following " .. p.DisplayName, C.ok)
-		if updateUI then updateUI() end
-		return true
-	end
-
-	function FOL.toggle(p)
-		if FOL.target == p then FOL.stop() else FOL.set(p) end
-	end
-
-	player.CharacterAdded:Connect(function()
-		savedSpeed = nil
-		live = {}
-	end)
-	Players.PlayerRemoving:Connect(function(p)
-		if p == FOL.target then
-			FOL.stop(true)
-			setStatus(p.DisplayName .. " left, follow stopped", C.muted)
-		end
-		if win then task.defer(win.refreshList) end
-	end)
-	Players.PlayerAdded:Connect(function()
-		if win then task.defer(win.refreshList) end
-	end)
-
-	-- the window -------------------------------------------------------------
-	local function buildWindow()
-		local W, H = 300, 470
-
-		local frame = Instance.new("Frame")
-		frame.Name = "FollowWindow"
-		frame.AnchorPoint = Vector2.new(0.5, 0.5)
-		frame.Position = UDim2.new(1, -W / 2 - 24, 0.5, 0)
-		frame.Size = UDim2.fromOffset(W, H)
-		frame.BackgroundColor3 = C.bg
-		frame.BorderSizePixel = 0
-		frame.ClipsDescendants = true
-		frame.Visible = false
-		frame.ZIndex = 2
-		frame.Parent = gui
-		corner(frame, 10)
-		stroke(frame, C.cardStroke, 1, 0)
-
-		local scale = Instance.new("UIScale")
-		scale.Scale = 0
-		scale.Parent = frame
-
-		-- title bar (drag here)
-		local bar = Instance.new("Frame")
-		bar.Name = "TitleBar"
-		bar.Size = UDim2.new(1, 0, 0, 38)
-		bar.BackgroundColor3 = C.bar
-		bar.BorderSizePixel = 0
-		bar.Parent = frame
-		local bline = Instance.new("Frame")
-		bline.Position = UDim2.new(0, 0, 1, -1)
-		bline.Size = UDim2.new(1, 0, 0, 1)
-		bline.BackgroundColor3 = C.cardStroke
-		bline.BorderSizePixel = 0
-		bline.Parent = bar
-		label(bar, {
-			Text = "FOLLOW",
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Position = UDim2.fromOffset(14, 0),
-			Size = UDim2.new(1, -60, 1, 0),
-		})
-		local closeB = Instance.new("TextButton")
-		closeB.Size = UDim2.fromOffset(28, 26)
-		closeB.Position = UDim2.new(1, -36, 0.5, -13)
-		closeB.BackgroundColor3 = C.segSel
-		closeB.BackgroundTransparency = 1
-		closeB.Text = "×"
-		closeB.Font = Enum.Font.GothamBold
-		closeB.TextSize = 16
-		closeB.TextColor3 = C.muted
-		closeB.AutoButtonColor = false
-		closeB.BorderSizePixel = 0
-		closeB.Parent = bar
-		corner(closeB, 7)
-		closeB.MouseEnter:Connect(function()
-			tween(closeB, 0.12, {BackgroundTransparency = 0, TextColor3 = C.text})
-		end)
-		closeB.MouseLeave:Connect(function()
-			tween(closeB, 0.12, {BackgroundTransparency = 1, TextColor3 = C.muted})
-		end)
-		closeB.MouseButton1Click:Connect(function() FOL.close() end)
-
-		local dragging, dStart, dPos
-		bar.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch then
-				dragging, dStart, dPos = true, input.Position, frame.Position
-				input.Changed:Connect(function()
-					if input.UserInputState == Enum.UserInputState.End then dragging = false end
-				end)
-			end
-		end)
-		UserInputService.InputChanged:Connect(function(input)
-			if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-				or input.UserInputType == Enum.UserInputType.Touch) then
-				local d = input.Position - dStart
-				frame.Position = UDim2.new(dPos.X.Scale, dPos.X.Offset + d.X, dPos.Y.Scale, dPos.Y.Offset + d.Y)
-			end
-		end)
-
-		-- scrolling body that holds the cards
-		local body = Instance.new("ScrollingFrame")
-		body.BackgroundTransparency = 1
-		body.BorderSizePixel = 0
-		body.Position = UDim2.fromOffset(8, 46)
-		body.Size = UDim2.new(1, -16, 1, -54)
-		body.ScrollBarThickness = 3
-		body.ScrollBarImageColor3 = C.faint
-		body.CanvasSize = UDim2.new()
-		body.AutomaticCanvasSize = Enum.AutomaticSize.Y
-		body.Parent = frame
-		local bl = Instance.new("UIListLayout")
-		bl.Padding = UDim.new(0, 8)
-		bl.SortOrder = Enum.SortOrder.LayoutOrder
-		bl.Parent = body
-
-		-- card 1: who to follow ---------------------------------------------
-		local card = makeCard(body, "Target")
-		label(card, {
-			Text = "Username or display name",
-			Font = Enum.Font.Gotham,
-			TextSize = 12,
-			TextColor3 = C.muted,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Size = UDim2.new(1, 0, 0, 16),
-			LayoutOrder = nextOrder(card),
-		})
-
-		local input = Instance.new("TextBox")
-		input.Name = "FollowInput"
-		input.Size = UDim2.new(1, 0, 0, 34)
-		input.BackgroundColor3 = C.field
-		input.BorderSizePixel = 0
-		input.PlaceholderText = "type a name, press Enter"
-		input.PlaceholderColor3 = C.faint
-		input.Text = ""
-		input.ClearTextOnFocus = false
-		input.Font = Enum.Font.GothamMedium
-		input.TextSize = 13
-		input.TextColor3 = C.text
-		input.TextXAlignment = Enum.TextXAlignment.Left
-		input.LayoutOrder = nextOrder(card)
-		input.Parent = card
-		corner(input, 8)
-		local ipad = Instance.new("UIPadding")
-		ipad.PaddingLeft = UDim.new(0, 10)
-		ipad.Parent = input
-		local istroke = stroke(input, C.cardStroke, 1, 0)
-		input.Focused:Connect(function() tween(istroke, 0.2, {Color = C.mint}) end)
-		input.FocusLost:Connect(function() tween(istroke, 0.2, {Color = C.cardStroke}) end)
-
-		local list = Instance.new("ScrollingFrame")
-		list.BackgroundColor3 = C.field
-		list.BorderSizePixel = 0
-		list.Size = UDim2.new(1, 0, 0, 118)
-		list.LayoutOrder = nextOrder(card)
-		list.CanvasSize = UDim2.new()
-		list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-		list.ScrollBarThickness = 3
-		list.ScrollBarImageColor3 = C.faint
-		list.Parent = card
-		corner(list, 7)
-		stroke(list, C.cardStroke, 1, 0)
-		local lpad = Instance.new("UIPadding")
-		lpad.PaddingTop, lpad.PaddingBottom = UDim.new(0, 4), UDim.new(0, 4)
-		lpad.PaddingLeft, lpad.PaddingRight = UDim.new(0, 4), UDim.new(0, 4)
-		lpad.Parent = list
-		local ll = Instance.new("UIListLayout")
-		ll.Padding = UDim.new(0, 3)
-		ll.SortOrder = Enum.SortOrder.LayoutOrder
-		ll.Parent = list
-
-		local statusL = addHint(card, "Not following anyone")
-
-		local grid = UI.grid(card, 30, 2)
-		local goB = makeButton(grid, "FOLLOW", "primary", 12)
-		goB.LayoutOrder = 1
-		local stopB = makeButton(grid, "STOP", "ghost", 12)
-		stopB.LayoutOrder = 2
-
-		local rowBtns = {}   -- [Player] = button in the list
-
-		local function refreshList()
-			for _, c in ipairs(list:GetChildren()) do
-				if c:IsA("GuiObject") then c:Destroy() end
-			end
-			table.clear(rowBtns)
-			local q = trim(input.Text)
-			local plist = {}
-			for _, p in ipairs(Players:GetPlayers()) do
-				if p ~= player and (q == "" or p.Name:lower():find(q, 1, true)
-					or p.DisplayName:lower():find(q, 1, true)) then
-					plist[#plist + 1] = p
-				end
-			end
-			table.sort(plist, function(a, b) return a.DisplayName:lower() < b.DisplayName:lower() end)
-			if #plist == 0 then
-				label(list, {Text = "No players found", TextSize = 12, TextColor3 = C.faint,
-					TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 22)})
-				return
-			end
-			for i, p in ipairs(plist) do
-				local txt = ("%s  @%s"):format(p.DisplayName, p.Name)
-				local b = makeButton(list, txt, "ghost", 12)
-				b.Size = UDim2.new(1, 0, 0, 26)
-				b.LayoutOrder = i
-				b.TextTruncate = Enum.TextTruncate.AtEnd
-				b:SetAttribute("txt", txt)
-				setToggleStyle(b, p == FOL.target, txt, txt)
-				rowBtns[p] = b
-				b.MouseButton1Click:Connect(function() FOL.toggle(p) end)
-			end
-		end
-
-		local function followTyped()
-			local t = findPlayer(input.Text)
-			if t then FOL.set(t) else setStatus("No matching player", C.err) end
-		end
-		input:GetPropertyChangedSignal("Text"):Connect(refreshList)
-		input.FocusLost:Connect(function(enter) if enter then followTyped() end end)
-		goB.MouseButton1Click:Connect(followTyped)
-		stopB.MouseButton1Click:Connect(function()
-			if FOL.target then FOL.stop() else setStatus("You aren't following anyone", C.muted) end
-		end)
-
-		-- card 2: distance --------------------------------------------------------
-		local dcard = makeCard(body, "Distance")
-		UI.sliderRow(dcard, body, "Keep away", 1, 30, FC.distance, "st", function(v) FC.distance = v end)
-
-		-- card 3: what to copy ------------------------------------------------------
-		local ccard = makeCard(body, "Copy")
-		for _, s in ipairs(SWITCHES) do
-			UI.switchRow(ccard, s[1], s[2], function(on) FC[s[3]] = on end)
-		end
-		addHint(ccard, "Walks to the player and copies their jumps, emotes, sitting and speed. Anything you turn off here is left alone.")
-
-		FOL.paint = function()
-			local t = FOL.target
-			statusL.Text = t and ("Following %s (@%s)"):format(t.DisplayName, t.Name) or "Not following anyone"
-			statusL.TextColor3 = t and C.mint or C.muted
-			for p, b in pairs(rowBtns) do
-				local txt = b:GetAttribute("txt") or b.Text
-				setToggleStyle(b, p == t, txt, txt)
-			end
-		end
-
-		win = {frame = frame, scale = scale, open = false, refreshList = refreshList}
-		refreshList()
-	end
-
-	-- keeps the window and the friend-row buttons in step (updateUI calls this)
-	FOL.sync = function()
-		for _, s in ipairs(SWITCHES) do
-			local sw = switches[s[2]]
-			if sw then sw.set(FC[s[3]] and 2 or 1) end
-		end
-		if FOL.paint then FOL.paint() end
-	end
-
-	function FOL.open()
-		if not win then buildWindow() end
-		win.open = true
-		win.frame.Visible = true
-		win.scale.Scale = 0.9
-		tween(win.scale, 0.3, {Scale = 1}, Enum.EasingStyle.Back)
-		win.refreshList()
-		if updateUI then updateUI() end
-	end
-
-	function FOL.close()
-		if not win or not win.open then return end
-		win.open = false
-		local tw = tween(win.scale, 0.18, {Scale = 0}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		tw.Completed:Connect(function()
-			if not win.open then win.frame.Visible = false end
-		end)
-	end
-
-	function FOL.toggleWindow()
-		if win and win.open then FOL.close() else FOL.open() end
-	end
-
-	-- script re-run / window closed for good: stop following
-	task.spawn(function()
-		while gui.Parent do task.wait(1) end
-		if FOL.target then FOL.stop(true) end
-	end)
-end)()
-
---------------------------------------------------------------------
 -- Tab switching
 --------------------------------------------------------------------
 local TAB_INDEX = {Normal = 1, Friends = 2, All = 3, ESP = 4, Finder = 5, Settings = 6}
@@ -5657,7 +5708,6 @@ KB.actions.antiAfk    = function() setAntiAfk(not antiAfkOn) end
 KB.actions.dex        = function() setDex(not dexOn) end
 KB.actions.invisible  = function() setInvisible(not invisibleOn) end
 KB.actions.airwalk    = function() FND.setAir(not FND.airOn) end
-KB.actions.follow     = function() FND.follow.toggleWindow() end
 
 UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or capturingKey then return end
@@ -5873,8 +5923,9 @@ end
 		"freecam noclip fly invisible airwalk instantprompt clicktp antiafk fullbright",
 		"keybinds  bubbles  dex  (on|off)   speed / flyspeed <number>",
 		"find <name>  ·  findclass <class>  ·  clearfind  ·  path  ·  autowalk",
-		"sit <player>  ·  unsit  ·  follow <player>|off|window",
+		"sit <player>  ·  unsit",
 		"join <friend>  ·  rejoin  ·  emote",
+		"follow <player>  ·  unfollow  (no name = open Follow window)",
 		"tab <name>  ·  show  ·  hide",
 		"Tab = complete   Up / Down = choose   Enter = run",
 	}, "\n"))
@@ -6222,25 +6273,6 @@ end)()
 	boolCommand("clicktp", "clicktp", function() return clickTpOn end, setClickTp, "Click teleport")
 	boolCommand("invisible", "invisible", function() return invisibleOn end, setInvisible, "Invisible")
 	boolCommand("instantprompt", "instantprompt", function() return FND.instantOn and true or false end, FND.setInstant, "Instant proximity")
-
-	add({
-		name = "follow", usage = "follow <player>|off|window",
-		suggest = function()
-			local list = {{text = "off", desc = "stop following"}, {text = "window", desc = "open the Follow window"}}
-			for _, c in ipairs(playerCands()) do table.insert(list, c) end
-			return list
-		end,
-		run = function(arg)
-			local a = arg:lower()
-			if a == "off" or a == "stop" then FND.follow.stop() return true, "Stopped following" end
-			if a == "" or a == "window" then FND.follow.toggleWindow() return true, "Follow window" end
-			local t, err = needPlayer(arg, "Usage: follow <player>|off|window")
-			if not t then return false, err end
-			FND.follow.set(t)
-			return true, "Following " .. t.DisplayName
-		end,
-	})
-
 	boolCommand("airwalk", "airwalk", function() return FND.airOn and true or false end, FND.setAir, "Airwalk")
 	boolCommand("bubbles", "bubbles", function() return bubblesOn end, setBubbles, "Friend avatars")
 	boolCommand("dex", "dex", function() return dexOn end, setDex, "Mini Dex")
@@ -6351,6 +6383,26 @@ end)()
 	add({
 		name = "emote", usage = "emote",
 		run = function() doEmote() return true, "Loading UGC emote..." end,
+	})
+
+	add({
+		name = "follow", usage = "follow <player>",
+		suggest = playerCands,
+		run = function(arg)
+			if arg == "" then FND.fol.toggleWindow() return true, "Follow window" end
+			local t, err = needPlayer(arg, "Usage: follow <player>")
+			if not t then return false, err end
+			if not FND.fol.set(t) then return false, "Couldn't follow " .. t.DisplayName end
+			return true, "Following " .. t.DisplayName
+		end,
+	})
+	add({
+		name = "unfollow", usage = "unfollow",
+		run = function()
+			if not FND.fol.target then return false, "You aren't following anyone" end
+			FND.fol.stop()
+			return true, "Stopped following"
+		end,
 	})
 
 	local TAB_NAMES = {teleport = "Normal", friends = "Friends", player = "All", misc = "All", tools = "All", vc = "All", esp = "ESP", finder = "Finder", settings = "Settings"}
