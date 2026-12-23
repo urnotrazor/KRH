@@ -5512,6 +5512,10 @@ end)()
     }
     local mode = 1
 
+    local extraLead = 300  -- ms added on top of ping
+    UI.sliderRow(card, column, "Others delay", 0, 800, extraLead, "ms",
+        function(v) extraLead = v end)
+
     local target, conn, myChar, animate, animateWasDisabled
     local copies = {}  -- their track -> my track
     local mine = {}    -- set of tracks created by this sync
@@ -5532,8 +5536,39 @@ end)()
         animate, myChar = nil, nil
     end
 
+    -- Local-only pose copy: joint Transforms don't replicate, so this changes
+    -- only your screen. Others still see the animation tracks (with the lead).
+    local poseConn
+    local jointCache = setmetatable({}, {__mode = "k"})
+
+    local function joints(char)
+        local c = jointCache[char]
+        if not c or os.clock() - c.at > 1 then
+            c = {at = os.clock(), map = {}}
+            for _, j in ipairs(char:GetDescendants()) do
+                if j:IsA("Motor6D") or j:IsA("AnimationConstraint") then
+                    c.map[j.Parent.Name .. "/" .. j.Name] = j
+                end
+            end
+            jointCache[char] = c
+        end
+        return c.map
+    end
+
+    local function mirrorPose()
+        local char = player.Character
+        local theirChar = target and target.Character
+        if not char or char ~= myChar or not theirChar then return end
+        local theirs = joints(theirChar)
+        for key, j in pairs(joints(char)) do
+            local src = theirs[key]
+            if src then j.Transform = src.Transform end
+        end
+    end
+
     local function stop(message)
         if conn then conn:Disconnect() conn = nil end
+        if poseConn then poseConn:Disconnect() poseConn = nil end
         release()
         target = nil
         setToggleStyle(syncBtn, false, "UNSYNC", "SYNC")
@@ -5570,6 +5605,7 @@ end)()
             if not mine[t] then t:Stop(0) end
         end
 
+        local lead = player:GetNetworkPing() + extraLead / 1000
         local seen = {}
         for _, src in ipairs(theirAnimator:GetPlayingAnimationTracks()) do
             local id = src.Animation and src.Animation.AnimationId
@@ -5593,13 +5629,24 @@ end)()
                     copy.Looped = src.Looped
                     if not copy.IsPlaying then copy:Play(0, weight, src.Speed) end
                     copy:AdjustWeight(weight, 0)
-                    copy:AdjustSpeed(src.Speed)
+                    local speed = src.Speed
                     local length = copy.Length
                     if length > 0 then
-                        local drift = math.abs(copy.TimePosition - src.TimePosition)
-                        if src.Looped then drift = math.min(drift, math.abs(length - drift)) end
-                        if drift > 0.1 then copy.TimePosition = src.TimePosition end
+                        local goal = src.TimePosition + lead * speed
+                        if src.Looped then
+                            goal = goal % length
+                        else
+                            goal = math.clamp(goal, 0, math.max(length - 0.03, 0))
+                        end
+                        local diff = goal - copy.TimePosition
+                        if src.Looped then diff = (diff + length / 2) % length - length / 2 end
+                        if math.abs(diff) > 0.15 or (speed == 0 and math.abs(diff) > 0.02) then
+                            copy.TimePosition = goal
+                        elseif speed ~= 0 then
+                            speed += diff * 4  -- ease into place without stutter
+                        end
                     end
+                    copy:AdjustSpeed(speed)
                 end
             end
         end
@@ -5616,7 +5663,7 @@ end)()
         local root = char:FindFirstChild("HumanoidRootPart")
         local theirRoot = theirChar:FindFirstChild("HumanoidRootPart")
         if offset and root and theirRoot then
-            root.CFrame = theirRoot.CFrame * offset
+            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * lead) * offset
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
         end
@@ -5629,7 +5676,8 @@ end)()
         end
         target = currentMatch
         table.clear(failed)
-        conn = RunService.Heartbeat:Connect(step)
+        conn = RunService.PreAnimation:Connect(step)
+        poseConn = RunService.PreSimulation:Connect(mirrorPose)
         setToggleStyle(syncBtn, true, "UNSYNC", "SYNC")
         setStatus("Syncing with " .. target.DisplayName, C.ok)
     end)
