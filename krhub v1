@@ -3268,48 +3268,15 @@ end
         local alpha = math.clamp(dt * cfg.turnSpeed, 0, 1)
 
 
-        if cfg.away and tLook:Dot(toMe) > cfg.facingThreshold then
+        -- fixed for everyone: stick 2 studs behind, predicted by ping + 0.1s
+        do
+            local vel = tRoot.AssemblyLinearVelocity
+            local spot = tPos + vel * (player:GetNetworkPing() + 0.1) - tLook * 2
             myHum:Move(Vector3.zero, false)
-            myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos + toMe), alpha)
-            return
+            myRoot.CFrame = CFrame.lookAt(spot, spot + tLook)
+            myRoot.AssemblyLinearVelocity = vel
+            myRoot.AssemblyAngularVelocity = Vector3.zero
         end
-
-
-        local dir = cfg.behind and -tLook or toMe
-        local lead = tPos
-        if cfg.extrapolate then lead += tRoot.AssemblyLinearVelocity * cfg.lead end
-        local goal = lead + dir * cfg.distance
-        local toGoal = flat(goal - myPos)
-
-        local walking = false
-        if toGoal.Magnitude > cfg.stopRadius and (cfg.behind or flatDist > cfg.distance) then
-            myHum:Move(toGoal.Unit, false)
-            walking = true
-        else
-            local td = tHum.MoveDirection
-            if td.Magnitude > 0.1 then
-                myHum:Move(td, false)
-                walking = true
-            else
-                myHum:Move(Vector3.zero, false)
-            end
-        end
-
-
-        if cfg.jump and tPos.Y - myPos.Y > 2.5 and flatDist < cfg.distance + 8 then
-            myHum.Jump = true
-        end
-
-
-        if not walking then
-            if cfg.face then
-                myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos + tLook), alpha)
-            elseif flatDist <= cfg.distance + 6 then
-                myRoot.CFrame = myRoot.CFrame:Lerp(CFrame.lookAt(myPos, myPos - toMe), alpha)
-            end
-        end
-
-
         if cfg.anim then
             local now = os.clock()
             if now - lastAnimSync > 0.1 then
@@ -3568,17 +3535,11 @@ end
 
     do
         local card = makeCard(col, "Copy & behaviour")
-        UI.switchRow(card, "Copy jumps", "fol_jump", function(on) cfg.jump = on end)
         UI.switchRow(card, "Copy emotes", "fol_anim", function(on)
             cfg.anim = on
             if not on then clearCopies() end
         end)
-        UI.switchRow(card, "Copy walk speed", "fol_speed", function(on) cfg.speed = on end)
-        UI.switchRow(card, "Face the way they face", "fol_face", function(on) cfg.face = on end)
-        UI.switchRow(card, "Look away when faced", "fol_away", function(on) cfg.away = on end)
-        UI.switchRow(card, "Stand behind target", "fol_behind", function(on) cfg.behind = on end)
         UI.switchRow(card, "Stop when I move", "fol_stop", function(on) cfg.stopOnMove = on end)
-        UI.sliderRow(card, col, "Distance", 1, 30, cfg.distance, "st", function(v) cfg.distance = v end)
     end
 
 
@@ -3587,12 +3548,7 @@ end
             local s = switches[k]
             if s then s.set(v and 2 or 1) end
         end
-        sw("fol_jump", cfg.jump)
         sw("fol_anim", cfg.anim)
-        sw("fol_speed", cfg.speed)
-        sw("fol_face", cfg.face)
-        sw("fol_away", cfg.away)
-        sw("fol_behind", cfg.behind)
         sw("fol_stop", cfg.stopOnMove)
 
         local t = FOL.target
@@ -5512,9 +5468,7 @@ end)()
     }
     local mode = 1
 
-    local extraLead = 100  -- ms added on top of ping
-    UI.sliderRow(card, column, "Delay fix", 0, 500, extraLead, "ms",
-        function(v) extraLead = v end)
+    local extraLead = 300  -- fixed, ms added on top of ping
 
     local target, conn, myChar, animate, animateWasDisabled
     local copies = {}  -- their track -> my track
@@ -5536,8 +5490,39 @@ end)()
         animate, myChar = nil, nil
     end
 
+    -- Local-only pose copy: joint Transforms don't replicate, so this changes
+    -- only your screen. Others still see the animation tracks (with the lead).
+    local poseConn
+    local jointCache = setmetatable({}, {__mode = "k"})
+
+    local function joints(char)
+        local c = jointCache[char]
+        if not c or os.clock() - c.at > 1 then
+            c = {at = os.clock(), map = {}}
+            for _, j in ipairs(char:GetDescendants()) do
+                if j:IsA("Motor6D") or j:IsA("AnimationConstraint") then
+                    c.map[j.Parent.Name .. "/" .. j.Name] = j
+                end
+            end
+            jointCache[char] = c
+        end
+        return c.map
+    end
+
+    local function mirrorPose()
+        local char = player.Character
+        local theirChar = target and target.Character
+        if not char or char ~= myChar or not theirChar then return end
+        local theirs = joints(theirChar)
+        for key, j in pairs(joints(char)) do
+            local src = theirs[key]
+            if src then j.Transform = src.Transform end
+        end
+    end
+
     local function stop(message)
         if conn then conn:Disconnect() conn = nil end
+        if poseConn then poseConn:Disconnect() poseConn = nil end
         release()
         target = nil
         setToggleStyle(syncBtn, false, "UNSYNC", "SYNC")
@@ -5632,7 +5617,7 @@ end)()
         local root = char:FindFirstChild("HumanoidRootPart")
         local theirRoot = theirChar:FindFirstChild("HumanoidRootPart")
         if offset and root and theirRoot then
-            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * lead) * offset
+            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * (player:GetNetworkPing() + 0.1)) * offset
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
         end
@@ -5646,6 +5631,7 @@ end)()
         target = currentMatch
         table.clear(failed)
         conn = RunService.PreAnimation:Connect(step)
+        poseConn = RunService.PreSimulation:Connect(mirrorPose)
         setToggleStyle(syncBtn, true, "UNSYNC", "SYNC")
         setStatus("Syncing with " .. target.DisplayName, C.ok)
     end)
