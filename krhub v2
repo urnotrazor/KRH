@@ -10,25 +10,25 @@ print("script ran")
 
 
 local C = {
-    black      = Color3.fromHex("111113"),
-    bg         = Color3.fromHex("141417"),
-    bar        = Color3.fromHex("101012"),
-    card       = Color3.fromHex("1C1C20"),
-    cardStroke = Color3.fromHex("2E2E35"),
-    field      = Color3.fromHex("17171A"),
-    segSel     = Color3.fromHex("2C3A33"),
-    accent     = Color3.fromHex("A8E6BF"),
-    text       = Color3.fromHex("F5F5F2"),
-    muted      = Color3.fromHex("9D9DA6"),
-    faint      = Color3.fromHex("4A4A53"),
-    gold       = Color3.fromHex("1F3D2F"),
-    mint       = Color3.fromHex("A8E6BF"),
-    goldBg     = Color3.fromHex("1F3D2F"),
-    goldLine   = Color3.fromHex("5FA37F"),
-    goldText   = Color3.fromHex("D5F5E1"),
-    red        = Color3.fromHex("FF9E9E"),
-    ok         = Color3.fromHex("A8E6BF"),
-    err        = Color3.fromHex("FF9E9E"),
+    black      = Color3.fromRGB(0, 0, 0),
+    bg         = Color3.fromRGB(18, 18, 18),
+    bar        = Color3.fromRGB(13, 13, 13),
+    card       = Color3.fromRGB(27, 27, 27),
+    cardStroke = Color3.fromRGB(42, 42, 42),
+    field      = Color3.fromRGB(22, 22, 22),
+    segSel     = Color3.fromRGB(46, 46, 46),
+    accent     = Color3.fromRGB(255, 255, 255),
+    text       = Color3.fromRGB(235, 235, 235),
+    muted      = Color3.fromRGB(135, 135, 135),
+    faint      = Color3.fromRGB(70, 70, 70),
+    gold       = Color3.fromHex("06402B"),
+    mint       = Color3.fromRGB(72, 205, 142),
+    goldBg     = Color3.fromHex("06402B"),
+    goldLine   = Color3.fromRGB(16, 112, 76),
+    goldText   = Color3.fromRGB(196, 232, 212),
+    red        = Color3.fromRGB(200, 68, 60),
+    ok         = Color3.fromRGB(255, 255, 255),
+    err        = Color3.fromRGB(235, 120, 110),
 }
 
 local FULL_SIZE = UDim2.fromOffset(720, 480)
@@ -223,9 +223,6 @@ local function makeSegmented(parent, options, size, selColors)
     end
 
     api.flip = true
-    api.get = function() return current end
-    C.seg = C.seg or {}
-    C.seg[frame] = api
     api.frame = frame
     api.set = set
     set(1, true)
@@ -450,7 +447,6 @@ corner(bannerSummary, 6)
 stroke(bannerSummary, C.mint, 1, 0.2)
 
 local function setStatus(text, color)
-    if C.notify then C.notify(tostring(text)) end
     if color == nil or color == C.muted then
         color = C.goldText
     end
@@ -2000,8 +1996,6 @@ end
 
 function UI.sliderRow(card, col, text, minV, maxV, startV, unit, onChange, onDone)
     local r = Instance.new("Frame")
-    C.sliders = C.sliders or {}
-    C.sliders[r] = {text, minV, maxV, startV, onChange, onDone}
     r.BackgroundTransparency = 1
     r.Size = UDim2.new(1, 0, 0, 24)
     r.LayoutOrder = nextOrder(card)
@@ -3277,7 +3271,7 @@ end
         -- fixed for everyone: stick 2 studs behind, predicted by ping + 0.1s
         do
             local vel = tRoot.AssemblyLinearVelocity
-            local spot = tPos + vel * (player:GetNetworkPing() * 2 + 0.15) - tLook * 2
+            local spot = tPos + vel * (player:GetNetworkPing() + 0.1) - tLook * 2
             myHum:Move(Vector3.zero, false)
             myRoot.CFrame = CFrame.lookAt(spot, spot + tLook)
             myRoot.AssemblyLinearVelocity = vel
@@ -5623,7 +5617,7 @@ end)()
         local root = char:FindFirstChild("HumanoidRootPart")
         local theirRoot = theirChar:FindFirstChild("HumanoidRootPart")
         if offset and root and theirRoot then
-            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * (player:GetNetworkPing() * 2 + 0.15)) * offset
+            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * (player:GetNetworkPing() + 0.1)) * offset
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
         end
@@ -6958,140 +6952,3 @@ task.spawn(function()
     tween(mainScale, 0.5, {Scale = 1}, Enum.EasingStyle.Back)
     KB.start()
 end)
-
--- WindUI front end: your original code stays as the engine
-;(function()
-    local good, WindUI = pcall(function()
-        return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
-    end)
-    if not good then return warn("[KRHUB] WindUI failed, keeping old UI: " .. tostring(WindUI)) end
-    if not (firesignal or getconnections) then
-        return warn("[KRHUB] Executor lacks firesignal/getconnections, keeping old UI")
-    end
-    local function fire(signal, ...)
-        if firesignal then return firesignal(signal, ...) end
-        for _, c in ipairs(getconnections(signal)) do c:Fire(...) end
-    end
-
-    local Window = WindUI:CreateWindow({
-        Title = "KRHUB", Author = "by dd", Icon = "sparkles", Folder = "KRHUB",
-        NewElements = true, ToggleKey = Enum.KeyCode.K, Size = UDim2.fromOffset(620, 440),
-        OpenButton = {Title = "KRHUB", Enabled = true, Draggable = true},
-    })
-    local last = ""
-    C.notify = function(text)
-        if text == last or text == "" then return end
-        last = text
-        WindUI:Notify({Title = "KRHUB", Content = text, Duration = 3})
-    end
-
-    local function caption(obj)
-        for _, sibling in ipairs(obj.Parent:GetChildren()) do
-            if sibling ~= obj and sibling:IsA("TextLabel") and sibling.Text ~= "" then return sibling.Text end
-        end
-    end
-    local function ordered(obj)
-        local list = {}
-        for _, c in ipairs(obj:GetChildren()) do
-            if c:IsA("GuiObject") then table.insert(list, c) end
-        end
-        table.sort(list, function(a, b)
-            if a.LayoutOrder ~= b.LayoutOrder then return a.LayoutOrder < b.LayoutOrder end
-            return a.AbsolutePosition.X < b.AbsolutePosition.X
-        end)
-        return list
-    end
-    local function usable(b)
-        return b:IsA("TextButton") and b.Visible and b.Text ~= "" and b.Text ~= "WHEEL"
-    end
-
-    local toggles = {}
-    local function build(tab, obj)
-        local seg, slider = C.seg and C.seg[obj], C.sliders and C.sliders[obj]
-        if seg then
-            local element = tab:Toggle({Title = caption(obj) or "Option", Value = seg.get() == 2,
-                Callback = function(on)
-                    local want = on and 2 or 1
-                    if seg.get() ~= want then
-                        seg.set(want)
-                        if seg.onSelect then seg.onSelect(want) end
-                    end
-                end})
-            table.insert(toggles, {element, seg})
-        elseif slider then
-            local text, minV, maxV, startV, onChange, onDone = table.unpack(slider, 1, 6)
-            tab:Slider({Title = text, Step = 1, Value = {Min = minV, Max = maxV, Default = startV},
-                Callback = function(v)
-                    onChange(tonumber(v))
-                    if onDone then onDone() end
-                end})
-        elseif obj:IsA("TextBox") then
-            tab:Input({Title = obj.PlaceholderText ~= "" and obj.PlaceholderText or "Input",
-                Callback = function(v)
-                    obj.Text = tostring(v)
-                    fire(obj.FocusLost, true)
-                end})
-        elseif usable(obj) then
-            local row = caption(obj)
-            tab:Button({Title = row and (row .. ": " .. obj.Text) or obj.Text, Callback = function()
-                if obj.Parent then fire(obj.MouseButton1Click) end
-            end})
-        elseif obj:IsA("TextLabel") then
-            return
-        else
-            for _, child in ipairs(ordered(obj)) do build(tab, child) end
-        end
-    end
-
-    local pages = {
-        {"Teleport", "user", TAB_PAGES.Normal}, {"Friends", "users", TAB_PAGES.Friends},
-        {"Player", "rocket", TAB_PAGES.All}, {"ESP", "eye", TAB_PAGES.ESP},
-        {"Finder", "search", TAB_PAGES.Finder}, {"Settings", "settings", TAB_PAGES.Settings},
-    }
-    for index, info in ipairs(pages) do
-        local name, icon, page = info[1], info[2], info[3]
-        local tab = Window:Tab({Title = name, Icon = icon})
-
-        -- live list: rows made later (friends, search results, parts)
-        local map = {}
-        local function scan()
-            local list = {}
-            table.clear(map)
-            for _, b in ipairs(page:GetDescendants()) do
-                if usable(b) and b.Text ~= "ON" and b.Text ~= "OFF" then
-                    local row = caption(b) or caption(b.Parent) or "Item"
-                    local key = row .. ": " .. b.Text
-                    while map[key] do key = key .. " +" end
-                    map[key] = b
-                    table.insert(list, key)
-                end
-            end
-            return list
-        end
-        local live = tab:Dropdown({Title = "Live list", Desc = "Players and results", Values = {},
-            AllowNone = true, SearchBarEnabled = true, Callback = function(v)
-                local b = v and map[v]
-                if b and b.Parent then fire(b.MouseButton1Click) end
-            end})
-        tab:Button({Title = "Refresh list", Icon = "refresh-cw", Callback = function() live:Refresh(scan()) end})
-
-        build(tab, page)
-        live:Refresh(scan())
-        if index == 1 then tab:Select() end
-    end
-
-    -- hide only the old window; its drawing layers stay alive
-    local hidden = Instance.new("Frame")
-    hidden.Name, hidden.Visible, hidden.Parent = "OldUI", false, gui
-    main.Parent = hidden
-
-    task.spawn(function()
-        while gui.Parent and not Window.Destroyed do
-            for _, t in ipairs(toggles) do
-                local on = t[2].get() == 2
-                if t[1].Value ~= on then t[1]:Set(on, false) end
-            end
-            task.wait(0.5)
-        end
-    end)
-end)()
