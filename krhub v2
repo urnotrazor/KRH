@@ -3278,7 +3278,7 @@ end
         -- fixed for everyone: stick 2 studs behind, predicted by ping + 0.1s
         do
             local vel = tRoot.AssemblyLinearVelocity
-            local spot = tPos + vel * math.clamp(C.pingSeconds() + 0.1, 0.1, 1.5) - tLook * 2
+            local spot = tPos + vel * math.clamp(C.pingSeconds() + 0.6, 0.1, 2) - tLook * 2
             myHum:Move(Vector3.zero, false)
             myRoot.CFrame = CFrame.lookAt(spot, spot + tLook)
             myRoot.AssemblyLinearVelocity = vel
@@ -5624,7 +5624,7 @@ end)()
         local root = char:FindFirstChild("HumanoidRootPart")
         local theirRoot = theirChar:FindFirstChild("HumanoidRootPart")
         if offset and root and theirRoot then
-            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * math.clamp(C.pingSeconds() + 0.1, 0.1, 1.5)) * offset
+            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * math.clamp(C.pingSeconds() + 0.6, 0.1, 2)) * offset
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
         end
@@ -5681,7 +5681,7 @@ end)()
             local theirRoot = theirs and theirs:FindFirstChild("HumanoidRootPart")
             if not (hum and root and head and theirRoot) then return end
             local vel = theirRoot.AssemblyLinearVelocity
-            local lead = math.clamp(C.pingSeconds() + 0.1, 0.1, 1.5)
+            local lead = math.clamp(C.pingSeconds() + 0.6, 0.1, 2)
             hum.Sit = true
             root.CFrame = theirRoot.CFrame.Rotation
                 + head.Position + Vector3.new(0, head.Size.Y / 2 + 1.5, 0) + vel * lead
