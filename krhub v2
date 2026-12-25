@@ -446,6 +446,23 @@ bannerSummary.BackgroundColor3 = Color3.fromRGB(4, 42, 29)
 corner(bannerSummary, 6)
 stroke(bannerSummary, C.mint, 1, 0.2)
 
+-- steadies their speed so slow movement doesn't shake the prediction
+local velocityMemory = setmetatable({}, {__mode = "k"})
+function C.smooth(root)
+    local raw, now = root.AssemblyLinearVelocity, os.clock()
+    local m = velocityMemory[root]
+    if not m or now - m.at > 0.5 then
+        m = {v = raw, at = now}
+        velocityMemory[root] = m
+    end
+    local change = (raw - m.v).Magnitude
+    local rate = change > 8 and 20 or 6  -- react fast to big changes, gently to small
+    m.v = m.v:Lerp(raw, 1 - math.exp(-rate * (now - m.at)))
+    m.at = now
+    if raw.Magnitude < 1 then m.v = Vector3.zero end
+    return m.v
+end
+
 function C.pingSeconds()
     local good, ms = pcall(function()
         return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
@@ -3277,8 +3294,8 @@ end
 
         -- fixed for everyone: stick 2 studs behind, predicted by ping + 0.1s
         do
-            local vel = tRoot.AssemblyLinearVelocity
-            local spot = tPos + vel * math.clamp(C.pingSeconds() + 0.6, 0.1, 2) - tLook * 2
+            local vel = C.smooth(tRoot)
+            local spot = tPos + vel * math.clamp(C.pingSeconds() + 0.9, 0.1, 2.3) - tLook * 2
             myHum:Move(Vector3.zero, false)
             myRoot.CFrame = CFrame.lookAt(spot, spot + tLook)
             myRoot.AssemblyLinearVelocity = vel
@@ -5624,7 +5641,7 @@ end)()
         local root = char:FindFirstChild("HumanoidRootPart")
         local theirRoot = theirChar:FindFirstChild("HumanoidRootPart")
         if offset and root and theirRoot then
-            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * math.clamp(C.pingSeconds() + 0.6, 0.1, 2)) * offset
+            root.CFrame = (theirRoot.CFrame + C.smooth(theirRoot) * math.clamp(C.pingSeconds() + 0.9, 0.1, 2.3)) * offset
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
         end
@@ -5680,8 +5697,8 @@ end)()
             local head = theirs and theirs:FindFirstChild("Head")
             local theirRoot = theirs and theirs:FindFirstChild("HumanoidRootPart")
             if not (hum and root and head and theirRoot) then return end
-            local vel = theirRoot.AssemblyLinearVelocity
-            local lead = math.clamp(C.pingSeconds() + 0.6, 0.1, 2)
+            local vel = C.smooth(theirRoot)
+            local lead = math.clamp(C.pingSeconds() + 0.9, 0.1, 2.3)
             hum.Sit = true
             root.CFrame = theirRoot.CFrame.Rotation
                 + head.Position + Vector3.new(0, head.Size.Y / 2 + 1.5, 0) + vel * lead
