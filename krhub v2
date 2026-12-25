@@ -446,6 +446,13 @@ bannerSummary.BackgroundColor3 = Color3.fromRGB(4, 42, 29)
 corner(bannerSummary, 6)
 stroke(bannerSummary, C.mint, 1, 0.2)
 
+function C.pingSeconds()
+    local good, ms = pcall(function()
+        return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    return good and ms / 1000 or player:GetNetworkPing() * 2
+end
+
 local function setStatus(text, color)
     if color == nil or color == C.muted then
         color = C.goldText
@@ -3271,7 +3278,7 @@ end
         -- fixed for everyone: stick 2 studs behind, predicted by ping + 0.1s
         do
             local vel = tRoot.AssemblyLinearVelocity
-            local spot = tPos + vel * (player:GetNetworkPing() + 0.1) - tLook * 2
+            local spot = tPos + vel * math.clamp(C.pingSeconds() + 0.1, 0.1, 1.5) - tLook * 2
             myHum:Move(Vector3.zero, false)
             myRoot.CFrame = CFrame.lookAt(spot, spot + tLook)
             myRoot.AssemblyLinearVelocity = vel
@@ -3300,7 +3307,7 @@ end
         pcall(function() RunService:UnbindFromRenderStep(RENDER_KEY) end)
         RunService:BindToRenderStep(RENDER_KEY, Enum.RenderPriority.Last.Value, step)
         if updateUI then updateUI() end
-        setStatus("Following " .. p.DisplayName, C.ok)
+        setStatus("Following " .. p.DisplayName .. " (ping " .. math.floor(C.pingSeconds() * 1000) .. " ms)", C.ok)
         return true
     end
 
@@ -5617,7 +5624,7 @@ end)()
         local root = char:FindFirstChild("HumanoidRootPart")
         local theirRoot = theirChar:FindFirstChild("HumanoidRootPart")
         if offset and root and theirRoot then
-            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * (player:GetNetworkPing() + 0.1)) * offset
+            root.CFrame = (theirRoot.CFrame + theirRoot.AssemblyLinearVelocity * math.clamp(C.pingSeconds() + 0.1, 0.1, 1.5)) * offset
             root.AssemblyLinearVelocity = Vector3.zero
             root.AssemblyAngularVelocity = Vector3.zero
         end
@@ -5634,6 +5641,53 @@ end)()
         poseConn = RunService.PreSimulation:Connect(mirrorPose)
         setToggleStyle(syncBtn, true, "UNSYNC", "SYNC")
         setStatus("Syncing with " .. target.DisplayName, C.ok)
+    end)
+
+    local sitBtn = makeButton(grid, "SIT ON HEAD", "ghost", 10)
+    local sitConn
+
+    local function getOff()
+        if not sitConn then return end
+        sitConn:Disconnect()
+        sitConn = nil
+        setToggleStyle(sitBtn, false, "GET OFF", "SIT ON HEAD")
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.Sit = false
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end
+
+    sitBtn.MouseButton1Click:Connect(function()
+        if sitConn then return getOff() end
+        local who = currentMatch
+        if not who or who == player then
+            return setStatus("Pick another player first", C.err)
+        end
+        if conn then stop() end
+        if FND.fol.target then FND.fol.stop(true) end
+        setToggleStyle(sitBtn, true, "GET OFF", "SIT ON HEAD")
+        setStatus("Sitting on " .. who.DisplayName .. " (Space to get off)", C.ok)
+
+        sitConn = RunService.Heartbeat:Connect(function()
+            if not who.Parent or not card:IsDescendantOf(game)
+                or (UserInputService:IsKeyDown(Enum.KeyCode.Space) and not UserInputService:GetFocusedTextBox()) then
+                return getOff()
+            end
+            local char, theirs = player.Character, who.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local head = theirs and theirs:FindFirstChild("Head")
+            local theirRoot = theirs and theirs:FindFirstChild("HumanoidRootPart")
+            if not (hum and root and head and theirRoot) then return end
+            local vel = theirRoot.AssemblyLinearVelocity
+            local lead = math.clamp(C.pingSeconds() + 0.1, 0.1, 1.5)
+            hum.Sit = true
+            root.CFrame = theirRoot.CFrame.Rotation
+                + head.Position + Vector3.new(0, head.Size.Y / 2 + 1.5, 0) + vel * lead
+            root.AssemblyLinearVelocity = vel
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
     end)
 
     posBtn.MouseButton1Click:Connect(function()
